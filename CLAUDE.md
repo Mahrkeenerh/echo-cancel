@@ -18,16 +18,22 @@ reference) → virtual mic any app can select, with a tray switch Voice / Share 
   delay PC tap ~20–30 ms; meeting apps' noise suppression off for Share; ramp switches 50 ms, never recreate the
   virtual source; loud tray indicator + auto-revert.
 
-## Status (2026-12-06, morning)
-- **preV DONE — new best (`nn/runs/preV/ckpt-0040000.pt`, ema)**: beats preB on every metric (see log). Voice-only fine-tune from `nn/runs/preC/ckpt-0005000.pt`, 40k steps, 4.1 it/s):
-  `nn/runs_preV.log`, ckpts `nn/runs/preV/ckpt-*.pt` (use the `ema` weights), renders every 5k into
-  `recordings/aec/variants/<take>/aecnet-preV-<N>k-voice.wav`.
-- Previous best: **preB-70k Voice** — user: "if DTLN was 90 %, this is 99 %". Held-out real echo removed 87–95 dB
-  (far-end speech 94 dB, 42 without ref). Weak spot: user's voice during double-talk −2…−3 dB
-  (DTLN −0.2…−0.4); preV targets this.
-- User is **not sure personal voice recordings are needed** for further fine-tuning — decide after hearing preV.
-- Next: user A/B listen (player: dtln512 / preB-70k / preV-40k) →
-  ONNX export + CPU benchmark → real-time PipeWire virtual mic + tray (Voice/Share/Raw).
+## Status (2026-12-06): DONE and installed
+- Model: **preV-40k** (`nn/runs/preV/ckpt-0040000.pt`, ema). User verdict: "removal is 99.9, good enough";
+  no personal voice recordings (more work than gain). Exported via `nn/stream.py` to
+  `micapp/models/aecnet-voice.onnx` (streaming, bit-exact to −131 dB).
+- Runtime **`micapp/`** installed as the systemd user service `echocancel-tray.service` (autostarts with the
+  session). Virtual source `echocancel_mic` ("EchoCancel Mic", null-audio-sink Audio/Source/Virtual, created by
+  the tray with `pw-cli create-node … object.linger=true`).
+- Live numbers: latency ~62 ms; model 6.5 % of a core (bench), 13–15 % of a core live with I/O; 0.9 % while
+  muted; tray alone ~45 MB, engine +85 MB only while loaded.
+- Load/unload (user's explicit wish; the engine is a separate process that EXITS when not needed): start when an
+  app reads EchoCancel Mic and the mic isn't muted > 5 min; stop after 10 s without readers or 5 min muted.
+  SoloCast tap-to-mute = ALSA 'Mic Capture Switch' (event via `alsactl monitor`); muted mic sends exact zeros ->
+  worker skips the model, on unmute resets it + 250 ms silence + fade (kills the tap thump). The mute-tap thump
+  (~30 ms before zeros) still leaks attenuated (−27…−56 dB).
+- Git repo initialised (main, initial commit); user is creating the remote to push to.
+- Open: Share mode not yet tested live; first engine start logged 2 speaker xruns (later starts: none).
 
 ## Hardware / audio graph
 - Mic: **HyperX SoloCast 2** (USB, `alsa_input.usb-HP__Inc_HyperX_SoloCast_2_C1W6271NX9-00.analog-stereo`, mono
@@ -38,6 +44,10 @@ reference) → virtual mic any app can select, with a tray switch Voice / Share 
   clocking) → linear AEC caps at ~3–10 dB; that's why the model is neural.
 
 ## Tools (all `uv run`)
+- `micapp/`: `app.py` tray (pw-dump -m watcher, mute watcher, rules, Share linking), `worker.py` engine process
+  (libecpw.so filter + model, JSON lines on stdin/stdout), `engine.py` torch-free ONNX runner, `ecpw.c` PipeWire
+  filter (5 in: mic, ref L/R, share L/R; 1 out; RT callback only copies to lock-free rings), `install.sh`.
+  Logs: `journalctl --user -u echocancel-tray`. Rebuild filter: `micapp/build.sh` (headers: third_party/pw-include).
 - `aec/live.py --player-only` → http://127.0.0.1:8766: take player (sync A/B of all tracks in
   `recordings/aec/variants/<take>/`, envelope cache in `.cache/`, keys 1–9). Without `--player-only` it also opens
   live mic/AEC/ref streams (needs `aec/run.sh` AEC3 instance) — don't leave those running.

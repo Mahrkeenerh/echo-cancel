@@ -156,3 +156,16 @@ Player (live page) now shows any `recordings/aec/variants/<take>/*.wav` as extra
   (with torch it'd be ~520). Cold start ≈ 140 ms (imports 61 + session 71). GTK+AppIndicator python ≈ 33 MB.
 - Runtime must scale the (pre-volume) monitor by the live sink volume (training ref = monitor × sink gain).
 - Consultation on runtime/tray architecture: `docs/consult-runtime.md` (+ answers alongside).
+
+## Runtime + tray app (2026-12-06)
+- Consult (Fable + Gemini, `docs/consult-runtime*.md`). Took: C pw_filter + lock-free rings (Gemini; no
+  Python in the RT thread, mic/ref/share in one cycle), null-audio-sink Audio/Source/Virtual as the mic (Gemini),
+  `pw-dump -m` watcher + level-meter filter + silence/fade warm-up + 1024 quantum (Fable). Rejected Fable's
+  "keep the session loaded": user wants every 100 MB back -> engine process exits when idle.
+- User idea: SoloCast tap-to-mute as load/unload trigger (5 min muted -> unload, unmute -> load). Verified: the
+  button toggles ALSA 'Mic Capture Switch' and emits events.
+- Live tests (recordings/live/, takes live-* in the player): music echo −44…−52 dB raw -> −85…−120 dB out,
+  voice level unchanged; latency 62 ms; first-version unmute pop fixed (reset + 250 ms gate on zeros->signal).
+- Demo take `live-20261206-094720-demo`: raw / voice / share (share mixed offline like Share mode: voice +
+  speaker feed −12 dB).
+- Installed: `micapp/install.sh` -> echocancel-tray.service (graphical-session.target). Repo initialised.
