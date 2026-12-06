@@ -40,6 +40,8 @@ MIC = os.environ.get("EC_MIC", "alsa_input.usb-HP__Inc_HyperX_SoloCast_2_C1W6271
 SINK = os.environ.get("EC_SINK", "alsa_output.pci-0000_0c_00.4.analog-stereo")
 BLOCK = ("discord", "vesktop", "webcord", "slack", "webrtc voiceengine", "echocancel")
 IDLE_STOP_S, MUTE_STOP_S = 10.0, 300.0
+CONFIG = Path.home() / ".config" / "echocancel" / "config.json"
+GAINS = (0, 6, 12, 18)
 
 VMIC_PROPS = ("{ factory.name=support.null-audio-sink node.name=" + VMIC + " node.description=\"EchoCancel Mic\" "
               "media.class=Audio/Source/Virtual audio.rate=48000 audio.channels=1 audio.position=[ MONO ] "
@@ -239,11 +241,11 @@ class Worker:
     def running(self):
         return self.p is not None and self.p.poll() is None
 
-    def start(self, mode, gain):
+    def start(self, mode, gain, gain_db):
         log("engine start")
         self.p = subprocess.Popen([PY, str(HERE / "worker.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   text=True, cwd=str(HERE), start_new_session=True)
-        self.send(mode=mode, ref_gain=gain)
+        self.send(mode=mode, ref_gain=gain, gain_db=gain_db)
         threading.Thread(target=self._read, args=(self.p,), daemon=True).start()
 
     def _read(self, p):
@@ -283,6 +285,11 @@ class Worker:
 class App:
     def __init__(self):
         self.mode = "voice"
+        try:
+            self.cfg = json.loads(CONFIG.read_text())
+        except (OSError, ValueError):
+            self.cfg = {}
+        self.gain_db = float(self.cfg.get("gain_db", 12))
         self.cons: list[str] = []
         self.shared: list[str] = []
         self.gain = [0.0, 0.0]
@@ -319,6 +326,17 @@ class App:
             r.connect("toggled", self.on_mode, key)
             self.radios[key] = r
             m.append(r)
+        m.append(Gtk.SeparatorMenuItem())
+        gi_ = Gtk.MenuItem(label="Mic gain")
+        sub, ggrp = Gtk.Menu(), None
+        for gdb in GAINS:
+            r = Gtk.RadioMenuItem.new_with_label_from_widget(ggrp, f"{gdb:+d} dB" if gdb else "0 dB")
+            ggrp = ggrp or r
+            r.set_active(abs(gdb - self.gain_db) < 0.1)
+            r.connect("toggled", self.on_gain, gdb)
+            sub.append(r)
+        gi_.set_submenu(sub)
+        m.append(gi_)
         self.i_shared = Gtk.MenuItem(label="")
         self.i_shared.set_sensitive(False)
         m.append(self.i_shared)
@@ -334,6 +352,16 @@ class App:
         if not item.get_active() or key == self.mode:
             return
         self.set_mode(key)
+
+    def on_gain(self, item, gdb):
+        if not item.get_active():
+            return
+        self.gain_db = float(gdb)
+        self.cfg["gain_db"] = gdb
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG.write_text(json.dumps(self.cfg))
+        log("gain", gdb, "dB")
+        self.worker.send(gain_db=self.gain_db)
 
     def set_mode(self, key):
         log("mode", key)
@@ -385,8 +413,7 @@ class App:
         elif not run:
             icon = "microphone-sensitivity-low-symbolic"
         else:
-            icon = {"voice": "microphone-sensitivity-high-symbolic", "share": "media-record-symbolic",
-                    "raw": "dialog-warning-symbolic"}[self.mode]
+            icon = "microphone-sensitivity-high-symbolic"  # mode is shown as text (SHARE / RAW)
         self.ind.set_icon_full(icon, st)
         self.ind.set_label({"voice": "", "share": " SHARE", "raw": " RAW"}[self.mode], "")
         if self.mode == "share":
@@ -434,7 +461,7 @@ class App:
                 self.next_start = now + 3
                 self.worker.p = None
             else:
-                self.worker.start(self.mode, self.gain)
+                self.worker.start(self.mode, self.gain, self.gain_db)
         # Share: keep every allowed playback stream linked into the share sink
         if self.mode == "share":
             want, self.shared = share_plan(objs)

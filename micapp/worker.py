@@ -1,6 +1,7 @@
 """EchoCancel engine worker: PipeWire filter (libecpw.so) + streaming model. Spawned by the tray, one per active period.
 
-stdin  (JSON lines from the tray): {"mode": "voice"|"share"|"raw"}, {"ref_gain": [gL, gR]}, {"quit": true}
+stdin  (JSON lines from the tray): {"mode": "voice"|"share"|"raw"}, {"ref_gain": [gL, gR]}, {"gain_db": 12},
+                                   {"relink": true}, {"quit": true}
 stdout (JSON lines to the tray):   {"ev": "ready"} once linked, then {"ev": "stats", ...} every second.
 
 Signal flow per 10 ms hop (480 frames): mic, ref L/R (pre-volume monitor -> * live sink gain), share L/R
@@ -38,7 +39,7 @@ SHARE_GAIN = 10 ** (-12 / 20)
 LIM = 10 ** (-1 / 20)        # limiter ceiling (-1 dBFS)
 DELAY = 2 * HOP              # model latency in samples (raw / share paths are delayed by the same amount)
 
-ctl = {"mode": "voice", "ref_gain": [0.0, 0.0], "quit": False, "relink": False}
+ctl = {"mode": "voice", "ref_gain": [0.0, 0.0], "quit": False, "relink": False, "gain_db": 12.0}
 
 
 def emit(**kw):
@@ -160,17 +161,24 @@ def main():
                 wm = r_model(0.0 if mode == "raw" else 1.0)
                 wr = r_raw(1.0 if mode == "raw" else 0.0)
                 ws = r_share(1.0 if mode == "share" else 0.0)
-                out = wm * y + wr * dl_mic[:HOP] + ws * SHARE_GAIN * dl_sh[:HOP]
+                vg = 10 ** (float(ctl["gain_db"]) / 20)  # output gain for the voice (model or raw mic)
+                out = vg * (wm * y + wr * dl_mic[:HOP]) + ws * SHARE_GAIN * dl_sh[:HOP]
                 if hops < WARM_HOPS:
                     out[:] = 0.0
                 elif hops < WARM_HOPS + FADE_HOPS:
                     out *= np.linspace((hops - WARM_HOPS) / FADE_HOPS, (hops - WARM_HOPS + 1) / FADE_HOPS, HOP,
                                        dtype=np.float32)
                 hops += 1
-            pk = float(np.abs(out).max())  # peak limiter: instant attack, ~0.5 s release
+            # peak limiter: instant attack, ~100 ms release, gain interpolated across the hop (no steps)
+            pk = float(np.abs(out).max())
             target = min(1.0, LIM / pk) if pk > 0 else 1.0
-            lim_g = target if target < lim_g else lim_g + (1.0 - lim_g) * 0.02
-            out = (out * lim_g).astype(np.float32)
+            new_g = target if target < lim_g else lim_g + (1.0 - lim_g) * 0.1
+            if new_g < lim_g:  # attack: reach the new gain before the peak can pass
+                gv = np.full(HOP, new_g, np.float32)
+            else:
+                gv = np.linspace(lim_g, new_g, HOP, dtype=np.float32)
+            lim_g = new_g
+            out = np.clip(out * gv, -LIM, LIM).astype(np.float32)
             lib.ec_write(out.ctypes.data_as(fp), HOP)
             fill = lib.ec_out_fill()
             min_fill = min(min_fill, fill)
