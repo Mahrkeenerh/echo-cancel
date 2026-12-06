@@ -11,13 +11,14 @@ speakers, plus keyboard and room noise, are removed. A tray icon switches modes:
 
 The engine loads only while an app is reading EchoCancel Mic. It unloads after 10 s with no reader, or after
 the mic (HyperX SoloCast tap-to-mute) has been muted for 5 minutes. When unloaded, only the tray runs (~45 MB).
+The output level is automatic: a voice-gated AGC, then a compressor and a limiter.
 
 ## Model
 A DeepFilterNet3 fork with a stereo speaker-reference branch (delay attention), ~3 M parameters, 48 kHz, 20 ms
 algorithmic latency. It was pretrained on public speech, noise and music data, then fine-tuned on real echo
 recorded in this room. It is exported as a streaming ONNX graph (`micapp/models/aecnet-voice.onnx`). On a
 Ryzen 7 5800X it uses ~6.5 % of one core for the model alone, or ~13–15 % with the I/O. End-to-end latency is
-~62 ms.
+~40–62 ms, depending on the graph quantum the apps request.
 
 ## Layout
 - `micapp/`: the runtime.

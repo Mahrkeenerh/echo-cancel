@@ -169,3 +169,26 @@ Player (live page) now shows any `recordings/aec/variants/<take>/*.wav` as extra
 - Demo take `live-20261206-094720-demo`: raw / voice / share (share mixed offline like Share mode: voice +
   speaker feed −12 dB).
 - Installed: `micapp/install.sh` -> echocancel-tray.service (graphical-session.target). Repo initialised.
+
+## Runtime refinements after real use (2026-12-06, later)
+- Icon: crossed mic = muted, low mic = idle, high mic = active; mode shown as text (SHARE / RAW) only.
+- Level: SoloCast speech out of the model ≈ −30 dBFS -> too quiet in Discord. Plain gain rejected (+20 dB =
+  limiter on 73 % of speech). Then a Loudness menu (compressor makeup) -> user: no settings, must be automatic.
+  Final: AGC (voice-gated, target −20 dBFS, 0..+30 dB, rate 0.004/hop) -> compressor (T −28 dBFS, 4:1, 150 ms
+  release, makeup 17 dB) -> limiter (−1 dBFS, 100 ms release, per-sample gain ramp). Live speech ≈ −10 dBFS.
+- Browser calls (Discord web in Brave): sites request echoCancellation/noiseSuppression/autoGainControl = true
+  (seen in brave://webrtc-internals) -> Chromium's AEC3 + NS + AGC ran on our output (muffled), and its AGC turned
+  the EchoCancel Mic PipeWire volume down to 82 %. No global browser switch exists. Fixes: `extension/` (MV3,
+  MAIN-world content script at document_start, all frames: forces the three off with {exact:false}; if the opened
+  track isn't "EchoCancel Mic" it repeats the site's original request) + the tray locks the source volume at 100 %.
+  User after reload: "better now".
+- Underruns ("glitches"): browsers run the graph at quantum 128–256, so short scheduling delays of the Python worker
+  left ≤ 5 ms gaps (4 in a few minutes). Worker now asks RealtimeKit (MakeThreadHighPriorityWithPID, needs `--`
+  before the args for gdbus) for nice −11. Stats incl. `under` are logged by the tray every 10 s (journalctl).
+- Tray menu: no live stats line (changing label width made the menu resize).
+- Discord mic test ("Let's check") plays the user's own voice back through the speakers: occasional echo there is
+  expected (far-end == near-end speaker, plus the loop re-amplifies tiny leaks); in real calls far-end speech is
+  removed 94–98 dB. Not verified with a recording; a real call is the best check.
+- Side fix outside this repo: CaptiX recorded the default *mic* as "system audio" (`-f alsa -i default`); changed
+  to `-f pulse -i <default sink>.monitor` in `CaptiX/captix/utils/audio_detect.py` (uncommitted there, untested
+  with real playback; user will come back to it).

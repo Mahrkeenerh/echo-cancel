@@ -18,7 +18,7 @@ reference) → virtual mic any app can select, with a tray switch Voice / Share 
   delay PC tap ~20–30 ms; meeting apps' noise suppression off for Share; ramp switches 50 ms, never recreate the
   virtual source; loud tray indicator + auto-revert.
 
-## Status (2026-12-06): DONE and installed
+## Status (2026-12-06): DONE, installed, in daily use
 - Model: **preV-40k** (`nn/runs/preV/ckpt-0040000.pt`, ema). User verdict: "removal is 99.9, good enough";
   no personal voice recordings (more work than gain). Exported via `nn/stream.py` to
   `micapp/models/aecnet-voice.onnx` (streaming, bit-exact to −131 dB).
@@ -40,7 +40,10 @@ reference) → virtual mic any app can select, with a tray switch Voice / Share 
   Tray locks EchoCancel Mic's PipeWire volume at 100 % (Brave's AGC had turned it down to 82 %). Engine asks
   RealtimeKit for nice −11 (browsers run the graph at 128–256 frames -> underrun gaps otherwise).
   Share caveat: Discord in a browser plays as "Brave" -> the "discord" blocklist won't catch it.
-- Open: Share mode not yet tested live; first engine start logged 2 speaker xruns (later starts: none).
+- Open / known: Share mode not tested live (and with Discord in a browser its playback is "Brave", so the
+  blocklist won't catch it — use the Discord desktop app or never Share in browser calls); mute-tap thump still
+  leaks attenuated; Discord mic test shows some own-voice echo (expected, see log); underruns at small quanta
+  should be rarer with nice −11 — check `journalctl --user -u echocancel-tray | grep under`.
 
 ## Hardware / audio graph
 - Mic: **HyperX SoloCast 2** (USB, `alsa_input.usb-HP__Inc_HyperX_SoloCast_2_C1W6271NX9-00.analog-stereo`, mono
