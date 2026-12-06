@@ -1,6 +1,6 @@
 """EchoCancel engine worker: PipeWire filter (libecpw.so) + streaming model. Spawned by the tray, one per active period.
 
-stdin  (JSON lines from the tray): {"mode": "voice"|"share"|"raw"}, {"ref_gain": [gL, gR]}, {"makeup_db": 17},
+stdin  (JSON lines from the tray): {"mode": "voice"|"share"|"raw"}, {"ref_gain": [gL, gR]},
                                    {"relink": true}, {"quit": true}
 stdout (JSON lines to the tray):   {"ev": "ready"} once linked, then {"ev": "stats", ...} every second.
 
@@ -39,11 +39,16 @@ SHARE_GAIN = 10 ** (-12 / 20)
 LIM = 10 ** (-1 / 20)        # limiter ceiling (-1 dBFS)
 DELAY = 2 * HOP              # model latency in samples (raw / share paths are delayed by the same amount)
 
-PRE_DB = 12.0                # fixed pre-gain (SoloCast speech ~ -30 dBFS -> ~ -18)
-COMP_T, COMP_R = -28.0, 4.0  # compressor threshold (dBFS, after pre-gain) and ratio
+# Automatic level: slow AGC (adapts only while voice is present) -> compressor -> limiter. No user setting.
+AGC_TARGET = -20.0           # speech level (dBFS, 10 ms RMS) the AGC aims for before the compressor
+AGC_INIT, AGC_MIN, AGC_MAX = 12.0, 0.0, 30.0
+AGC_RATE = 0.004             # per voiced hop (~2.5 s of speech to close most of an error)
+VOICE_DB = -55.0             # model output above this = voice (echo/noise residual is ~ -100 dBFS)
+MAKEUP_DB = 17.0
+COMP_T, COMP_R = -28.0, 4.0  # compressor threshold (dBFS, after AGC) and ratio
 COMP_REL = float(np.exp(-HOP / (0.150 * E.SR)))  # 150 ms release per hop; attack within one hop
 
-ctl = {"mode": "voice", "ref_gain": [0.0, 0.0], "quit": False, "relink": False, "makeup_db": 17.0}
+ctl = {"mode": "voice", "ref_gain": [0.0, 0.0], "quit": False, "relink": False}
 
 
 def emit(**kw):
@@ -59,6 +64,16 @@ def control_reader():
             pass
     ctl["quit"] = True  # tray went away
 
+
+
+def high_priority():
+    """Ask RealtimeKit (as PipeWire does) to raise this engine thread to nice -11: with small graph quanta
+    (browsers run 128-256 frames) a short scheduling delay otherwise becomes an output gap."""
+    r = subprocess.run(["gdbus", "call", "--system", "--dest", "org.freedesktop.RealtimeKit1", "--object-path",
+                        "/org/freedesktop/RealtimeKit1", "--method",
+                        "org.freedesktop.RealtimeKit1.MakeThreadHighPriorityWithPID", "--",
+                        str(os.getpid()), str(threading.get_native_id()), "-11"], capture_output=True, text=True)
+    return r.returncode == 0, (r.stderr or r.stdout).strip()[:120]
 
 
 def link_all(share: bool):
@@ -116,7 +131,8 @@ def main():
         lib.ec_flush()
         zeros = np.zeros(PREFILL, np.float32)
         lib.ec_write(zeros.ctypes.data_as(fp), PREFILL)
-        emit(ev="ready")
+        ok, msg = high_priority()
+        emit(ev="ready", nice=os.getpriority(os.PRIO_PROCESS, 0) if ok else None, rtkit=msg if not ok else "ok")
 
         buf = np.zeros((HOP, 5), np.float32)
         silence = np.zeros(HOP, np.float32)
@@ -125,7 +141,7 @@ def main():
         dl_sh = np.zeros(DELAY + HOP, np.float32)
         r_model, r_raw, r_share = Ramp(1.0), Ramp(0.0), Ramp(0.0)
         lim_g, gl = 1.0, np.zeros(2, np.float32)
-        env, comp_g, lvls = -120.0, 1.0, []
+        env, comp_g, lvls, agc_db, agc_g = -120.0, 1.0, [], AGC_INIT, 10 ** (AGC_INIT / 20)
         hops, t_stat, cpu0, t_link = 0, time.monotonic(), time.process_time(), 0.0
         min_fill, trims, max_ms, stats = 1 << 30, 0, 0.0, (ctypes.c_uint * 6)()
         gc.collect()
@@ -167,14 +183,20 @@ def main():
                 wr = r_raw(1.0 if mode == "raw" else 0.0)
                 ws = r_share(1.0 if mode == "share" else 0.0)
                 # voice (model or raw mic): pre-gain -> compressor (lifts quiet speech, holds peaks) -> + share tap
-                v = 10 ** (PRE_DB / 20) * (wm * y + wr * dl_mic[:HOP])
-                lv = 10 * np.log10(float(np.mean(v * v)) + 1e-12)
+                v0 = wm * y + wr * dl_mic[:HOP]
+                lv0 = 10 * np.log10(float(np.mean(v0 * v0)) + 1e-12)
+                if lv0 > VOICE_DB:  # AGC: ride the gain toward the target, only while speaking
+                    agc_db = min(AGC_MAX, max(AGC_MIN, agc_db + AGC_RATE * (AGC_TARGET - (lv0 + agc_db))))
+                ag = 10 ** (agc_db / 20)
+                v = v0 * np.linspace(agc_g, ag, HOP, dtype=np.float32)
+                agc_g = ag
+                lv = lv0 + agc_db
                 env = lv if lv > env else COMP_REL * env + (1 - COMP_REL) * lv
-                cg = 10 ** ((-(1 - 1 / COMP_R) * max(0.0, env - COMP_T) + float(ctl["makeup_db"])) / 20)
+                cg = 10 ** ((-(1 - 1 / COMP_R) * max(0.0, env - COMP_T) + MAKEUP_DB) / 20)
                 v = v * np.linspace(comp_g, cg, HOP, dtype=np.float32)
                 comp_g = cg
                 out = v + ws * SHARE_GAIN * dl_sh[:HOP]
-                if lv > -50:
+                if lv0 > VOICE_DB:
                     lvls.append(10 * np.log10(float(np.mean(out * out)) + 1e-12))
                 if hops < WARM_HOPS:
                     out[:] = 0.0
@@ -208,7 +230,7 @@ def main():
                 emit(ev="stats", muted=muted, cpu=round(100 * (cpu - cpu0) / (now - t_stat), 1), under=stats[0], over=stats[1],
                      quantum=q, rate=stats[3], fill=min_fill, max_ms=round(max_ms, 2), trims=trims,
                      latency_ms=round((min_fill + q) / 48 + 20, 1), mode=mode, gain=[round(float(x), 5) for x in gl],
-                     makeup=ctl["makeup_db"], speech_db=round(float(np.median(lvls)), 1) if lvls else None)
+                     agc_db=round(agc_db, 1), speech_db=round(float(np.median(lvls)), 1) if lvls else None)
                 lvls = []
                 t_stat, cpu0, min_fill, max_ms = now, cpu, 1 << 30, 0.0
     finally:

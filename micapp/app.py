@@ -40,8 +40,6 @@ MIC = os.environ.get("EC_MIC", "alsa_input.usb-HP__Inc_HyperX_SoloCast_2_C1W6271
 SINK = os.environ.get("EC_SINK", "alsa_output.pci-0000_0c_00.4.analog-stereo")
 BLOCK = ("discord", "vesktop", "webcord", "slack", "webrtc voiceengine", "echocancel")
 IDLE_STOP_S, MUTE_STOP_S = 10.0, 300.0
-CONFIG = Path.home() / ".config" / "echocancel" / "config.json"
-LOUDNESS = (("Normal", 14), ("Loud", 17), ("Louder", 20))  # compressor makeup dB -> speech ~ -15 / -13 / -11 dBFS
 
 VMIC_PROPS = ("{ factory.name=support.null-audio-sink node.name=" + VMIC + " node.description=\"EchoCancel Mic\" "
               "media.class=Audio/Source/Virtual audio.rate=48000 audio.channels=1 audio.position=[ MONO ] "
@@ -241,11 +239,11 @@ class Worker:
     def running(self):
         return self.p is not None and self.p.poll() is None
 
-    def start(self, mode, gain, makeup_db):
+    def start(self, mode, gain):
         log("engine start")
         self.p = subprocess.Popen([PY, str(HERE / "worker.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   text=True, cwd=str(HERE), start_new_session=True)
-        self.send(mode=mode, ref_gain=gain, makeup_db=makeup_db)
+        self.send(mode=mode, ref_gain=gain)
         threading.Thread(target=self._read, args=(self.p,), daemon=True).start()
 
     def _read(self, p):
@@ -285,11 +283,6 @@ class Worker:
 class App:
     def __init__(self):
         self.mode = "voice"
-        try:
-            self.cfg = json.loads(CONFIG.read_text())
-        except (OSError, ValueError):
-            self.cfg = {}
-        self.makeup_db = float(self.cfg.get("makeup_db", 17))
         self.cons: list[str] = []
         self.shared: list[str] = []
         self.gain = [0.0, 0.0]
@@ -313,8 +306,7 @@ class App:
         m = Gtk.Menu()
         self.i_state = Gtk.MenuItem(label="…")
         self.i_cons = Gtk.MenuItem(label="")
-        self.i_stats = Gtk.MenuItem(label="")
-        for i in (self.i_state, self.i_cons, self.i_stats):
+        for i in (self.i_state, self.i_cons):
             i.set_sensitive(False)
             m.append(i)
         m.append(Gtk.SeparatorMenuItem())
@@ -326,17 +318,6 @@ class App:
             r.connect("toggled", self.on_mode, key)
             self.radios[key] = r
             m.append(r)
-        m.append(Gtk.SeparatorMenuItem())
-        gi_ = Gtk.MenuItem(label="Loudness")
-        sub, ggrp = Gtk.Menu(), None
-        for name, gdb in LOUDNESS:
-            r = Gtk.RadioMenuItem.new_with_label_from_widget(ggrp, name)
-            ggrp = ggrp or r
-            r.set_active(abs(gdb - self.makeup_db) < 0.1)
-            r.connect("toggled", self.on_gain, gdb)
-            sub.append(r)
-        gi_.set_submenu(sub)
-        m.append(gi_)
         self.i_shared = Gtk.MenuItem(label="")
         self.i_shared.set_sensitive(False)
         m.append(self.i_shared)
@@ -352,18 +333,6 @@ class App:
         if not item.get_active() or key == self.mode:
             return
         self.set_mode(key)
-
-    def on_gain(self, item, gdb):
-        if not item.get_active():
-            return
-        if abs(gdb - self.makeup_db) < 0.1:
-            return
-        self.makeup_db = float(gdb)
-        self.cfg["makeup_db"] = gdb
-        CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG.write_text(json.dumps(self.cfg))
-        log("loudness makeup", gdb, "dB")
-        self.worker.send(makeup_db=self.makeup_db)
 
     def set_mode(self, key):
         log("mode", key)
@@ -384,11 +353,7 @@ class App:
             subprocess.run(["pw-cli", "destroy", str(n["id"])], capture_output=True)
 
     def on_stats(self, d):
-        if d.get("ev") == "stats":
-            lv = f" · speech {d['speech_db']:.0f} dBFS" if d.get("speech_db") is not None else ""
-            self.i_stats.set_label(f"CPU {d['cpu']:.0f} % of a core · latency ~{d['latency_ms']:.0f} ms · "
-                                   f"glitches {d['under']}{lv}")
-        return False
+        return False  # stats go to the log only (a changing label made the menu resize)
 
     def refresh(self):
         run = self.worker.running
@@ -406,8 +371,6 @@ class App:
             self._last_line = line
             log(line)
         self.i_cons.set_label("Used by: " + (", ".join(self.cons) if self.cons else "—"))
-        if not run:
-            self.i_stats.set_label("")
         # icon: mute state first (what the user checks at a glance), then idle vs. active, then mode
         if muted is None:
             icon = "microphone-disabled-symbolic"
@@ -442,6 +405,15 @@ class App:
             self.mute_since = self.mute_since or now
         else:
             self.mute_since = None
+        # keep EchoCancel Mic at 100 %: browser/app AGCs turn the source volume down otherwise
+        vm = node_by_name(objs, VMIC)
+        if vm:
+            for pr in ((vm.get("info") or {}).get("params") or {}).get("Props", []):
+                cv = pr.get("channelVolumes")
+                if cv and abs(cv[0] - 1.0) > 0.01 and now - getattr(self, "_vol_fix", 0) > 1.0:
+                    self._vol_fix = now
+                    log(f"EchoCancel Mic volume was {cv[0] ** (1 / 3) * 100:.0f} % -> 100 %")
+                    subprocess.run(["pactl", "set-source-volume", VMIC, "100%"], capture_output=True)
         g = sink_gain(objs)
         if g != self.gain:
             self.gain = g
@@ -464,7 +436,7 @@ class App:
                 self.next_start = now + 3
                 self.worker.p = None
             else:
-                self.worker.start(self.mode, self.gain, self.makeup_db)
+                self.worker.start(self.mode, self.gain)
         # Share: keep every allowed playback stream linked into the share sink
         if self.mode == "share":
             want, self.shared = share_plan(objs)
