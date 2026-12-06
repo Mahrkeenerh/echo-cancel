@@ -1,6 +1,6 @@
 """EchoCancel engine worker: PipeWire filter (libecpw.so) + streaming model. Spawned by the tray, one per active period.
 
-stdin  (JSON lines from the tray): {"mode": "voice"|"share"|"raw"}, {"ref_gain": [gL, gR]}, {"gain_db": 12},
+stdin  (JSON lines from the tray): {"mode": "voice"|"share"|"raw"}, {"ref_gain": [gL, gR]}, {"makeup_db": 17},
                                    {"relink": true}, {"quit": true}
 stdout (JSON lines to the tray):   {"ev": "ready"} once linked, then {"ev": "stats", ...} every second.
 
@@ -39,7 +39,11 @@ SHARE_GAIN = 10 ** (-12 / 20)
 LIM = 10 ** (-1 / 20)        # limiter ceiling (-1 dBFS)
 DELAY = 2 * HOP              # model latency in samples (raw / share paths are delayed by the same amount)
 
-ctl = {"mode": "voice", "ref_gain": [0.0, 0.0], "quit": False, "relink": False, "gain_db": 12.0}
+PRE_DB = 12.0                # fixed pre-gain (SoloCast speech ~ -30 dBFS -> ~ -18)
+COMP_T, COMP_R = -28.0, 4.0  # compressor threshold (dBFS, after pre-gain) and ratio
+COMP_REL = float(np.exp(-HOP / (0.150 * E.SR)))  # 150 ms release per hop; attack within one hop
+
+ctl = {"mode": "voice", "ref_gain": [0.0, 0.0], "quit": False, "relink": False, "makeup_db": 17.0}
 
 
 def emit(**kw):
@@ -121,6 +125,7 @@ def main():
         dl_sh = np.zeros(DELAY + HOP, np.float32)
         r_model, r_raw, r_share = Ramp(1.0), Ramp(0.0), Ramp(0.0)
         lim_g, gl = 1.0, np.zeros(2, np.float32)
+        env, comp_g, lvls = -120.0, 1.0, []
         hops, t_stat, cpu0, t_link = 0, time.monotonic(), time.process_time(), 0.0
         min_fill, trims, max_ms, stats = 1 << 30, 0, 0.0, (ctypes.c_uint * 6)()
         gc.collect()
@@ -161,8 +166,16 @@ def main():
                 wm = r_model(0.0 if mode == "raw" else 1.0)
                 wr = r_raw(1.0 if mode == "raw" else 0.0)
                 ws = r_share(1.0 if mode == "share" else 0.0)
-                vg = 10 ** (float(ctl["gain_db"]) / 20)  # output gain for the voice (model or raw mic)
-                out = vg * (wm * y + wr * dl_mic[:HOP]) + ws * SHARE_GAIN * dl_sh[:HOP]
+                # voice (model or raw mic): pre-gain -> compressor (lifts quiet speech, holds peaks) -> + share tap
+                v = 10 ** (PRE_DB / 20) * (wm * y + wr * dl_mic[:HOP])
+                lv = 10 * np.log10(float(np.mean(v * v)) + 1e-12)
+                env = lv if lv > env else COMP_REL * env + (1 - COMP_REL) * lv
+                cg = 10 ** ((-(1 - 1 / COMP_R) * max(0.0, env - COMP_T) + float(ctl["makeup_db"])) / 20)
+                v = v * np.linspace(comp_g, cg, HOP, dtype=np.float32)
+                comp_g = cg
+                out = v + ws * SHARE_GAIN * dl_sh[:HOP]
+                if lv > -50:
+                    lvls.append(10 * np.log10(float(np.mean(out * out)) + 1e-12))
                 if hops < WARM_HOPS:
                     out[:] = 0.0
                 elif hops < WARM_HOPS + FADE_HOPS:
@@ -194,7 +207,9 @@ def main():
                 cpu = time.process_time()
                 emit(ev="stats", muted=muted, cpu=round(100 * (cpu - cpu0) / (now - t_stat), 1), under=stats[0], over=stats[1],
                      quantum=q, rate=stats[3], fill=min_fill, max_ms=round(max_ms, 2), trims=trims,
-                     latency_ms=round((min_fill + q) / 48 + 20, 1), mode=mode, gain=[round(float(x), 5) for x in gl])
+                     latency_ms=round((min_fill + q) / 48 + 20, 1), mode=mode, gain=[round(float(x), 5) for x in gl],
+                     makeup=ctl["makeup_db"], speech_db=round(float(np.median(lvls)), 1) if lvls else None)
+                lvls = []
                 t_stat, cpu0, min_fill, max_ms = now, cpu, 1 << 30, 0.0
     finally:
         lib.ec_close()

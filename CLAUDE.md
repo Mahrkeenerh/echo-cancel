@@ -35,7 +35,7 @@ reference) → virtual mic any app can select, with a tray switch Voice / Share 
 - Git repo initialised (main, initial commit); user is creating the remote to push to.
 - Browser apps (Discord web, Teams, Meet): Chromium applies its own AEC3 + NS + AGC (sites request them; no
   global switch) -> muffles our output. Fix: extension `extension/ (in this repo)` forces them
-  off only when the opened mic is "EchoCancel Mic". Output gain default +12 dB (tray menu; speech ≈ −17.5 dBFS).
+  off only when the opened mic is "EchoCancel Mic". Output: +12 dB pre-gain -> compressor (T −28 dBFS, 4:1, 150 ms release) with makeup from the tray "Loudness" menu (Normal 14 / Loud 17 (default) / Louder 20 dB -> speech ≈ −15 / −13 / −11 dBFS) -> limiter −1 dBFS. Plain +20 gain was rejected (limiter on 73 % of speech).
   Share caveat: Discord in a browser plays as "Brave" -> the "discord" blocklist won't catch it.
 - Open: Share mode not yet tested live; first engine start logged 2 speaker xruns (later starts: none).
 
