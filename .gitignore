@@ -1,0 +1,20 @@
+# environments / caches
+.venv/
+__pycache__/
+*.pyc
+.cache/
+
+# data, recordings, training artefacts (local only; datasets live on DataShare)
+recordings/
+nn/runs/
+nn/export/
+nn/pretrained/
+*.log
+
+# build outputs
+micapp/libecpw.so
+aec/offline/aec3_offline
+
+# third-party sources/builds (re-downloadable); keep the vendored PipeWire headers used by micapp/build.sh
+third_party/*
+!third_party/pw-include/

@@ -1,0 +1,12 @@
+[Unit]
+Description=EchoCancel virtual mic (tray + neural echo canceller)
+After=pipewire.service wireplumber.service graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/Data/Programs/EchoCancel/micapp/.venv/bin/python %h/Data/Programs/EchoCancel/micapp/app.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

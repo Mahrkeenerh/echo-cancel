@@ -1,0 +1,11 @@
+[project]
+name = "echocancel-nn"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "torch>=2.4", "torchaudio>=2.4", "numpy<2", "scipy", "soundfile",
+  "deepfilternet>=0.5.6", "pyroomacoustics", "onnx", "onnxruntime", "tensorboard", "tqdm",
+]
+
+[tool.uv]
+package = false

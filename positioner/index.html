@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mic Positioner</title>
+<style>
+:root {
+  --bg: #f6f6f4; --panel: #ffffff; --ink: #1d1f22; --muted: #6b7078; --line: #e2e3e0;
+  --accent: #2f6fdb; --ref: #c0811f; --good: #23955a; --warn: #c08a12; --bad: #c8402f;
+  --shade: rgba(192,129,31,.10); --grid: #ececea;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141517; --panel: #1d1f22; --ink: #e8e9ea; --muted: #959aa2; --line: #2e3136;
+    --accent: #6b9cf0; --ref: #e0a84a; --good: #4cc185; --warn: #e2b23f; --bad: #ef6f5d;
+    --shade: rgba(224,168,74,.12); --grid: #26282c;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141517; --panel: #1d1f22; --ink: #e8e9ea; --muted: #959aa2; --line: #2e3136;
+  --accent: #6b9cf0; --ref: #e0a84a; --good: #4cc185; --warn: #e2b23f; --bad: #ef6f5d;
+  --shade: rgba(224,168,74,.12); --grid: #26282c;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.sub { color: var(--muted); margin: 0 0 18px; font-size: 14px; }
+.row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.big { font-size: 40px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; margin: 4px 0 2px; }
+.big small { font-size: 16px; font-weight: 500; color: var(--muted); }
+.hint { font-size: 13px; color: var(--muted); }
+.delta { font-size: 13px; font-variant-numeric: tabular-nums; }
+.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button, select, input { font: inherit; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.on { background: var(--ref); border-color: var(--ref); color: #111; font-weight: 600; }
+input[type=text] { min-width: 0; flex: 1 1 160px; }
+.meter { height: 14px; background: var(--grid); border-radius: 7px; overflow: hidden; position: relative; margin-top: 8px; }
+.meter > div { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); transition: width 80ms linear; }
+.meter > span { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--muted); }
+canvas { width: 100%; display: block; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 5px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; white-space: normal; }
+th { font-weight: 500; color: var(--muted); font-size: 12px; }
+tr.best td { background: color-mix(in srgb, var(--good) 12%, transparent); }
+.tablewrap { overflow-x: auto; }
+ol.steps { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+ol.steps b { color: var(--ink); font-weight: 600; }
+#status { font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mic Positioner</h1>
+  <p class="sub">Find the mic position and rotation with the most separation between your voice and the speakers.
+    <span id="status" class="warn">connecting…</span></p>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="controls">
+      <button id="noiseBtn">▶ Test noise</button>
+      <select id="noiseLvl" title="Test noise level (before system volume)">
+        <option value="-30">noise −30 dBFS</option>
+        <option value="-20" selected>noise −20 dBFS</option>
+        <option value="-12">noise −12 dBFS</option>
+      </select>
+      <button id="resetVoice">Reset voice</button>
+      <input type="text" id="snapName" placeholder="Position name, e.g. left 35cm, back to speakers">
+      <button class="primary" id="saveBtn">Save position</button>
+    </div>
+    <ol class="steps">
+      <li><b>Test noise on, stay quiet:</b> move and rotate the mic and watch <b>Speaker pickup</b> go down. Your own music works too.</li>
+      <li><b>Noise off, talk</b> for about 5 s in your normal gaming voice. <b>Voice</b> updates.</li>
+      <li><b>Separation</b> is the result for this position. Name it and press <b>Save</b>, then try the next position.</li>
+    </ol>
+  </div>
+
+  <div class="row">
+    <div class="card">
+      <div class="label">Speaker pickup</div>
+      <div class="big" id="cpl">–<small> dB</small></div>
+      <div class="delta" id="cplDelta"></div>
+      <div class="hint" id="cplHint">Lower is better. Needs sound on the speakers and you quiet.</div>
+    </div>
+    <div class="card">
+      <div class="label">Voice</div>
+      <div class="big" id="voice">–<small> dBFS</small></div>
+      <div class="delta" id="voiceDelta"></div>
+      <div class="hint" id="voiceHint">Loud parts of your speech (90th pct), last 15 s.</div>
+    </div>
+    <div class="card">
+      <div class="label">Separation</div>
+      <div class="big" id="sep">–<small> dB</small></div>
+      <div class="delta" id="sepDelta"></div>
+      <div class="hint" id="sepHint">Voice vs. loud game audio at the current volume. Higher is better.</div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card">
+      <div class="label">Mic now</div>
+      <div class="big" style="font-size:28px" id="micNow">–<small> dBFS</small></div>
+      <div class="meter"><div id="micBar"></div><span id="floorMark"></span></div>
+      <div class="hint" id="micHint"></div>
+    </div>
+    <div class="card">
+      <div class="label">Noise floor (fans)</div>
+      <div class="big" style="font-size:28px" id="floor">–<small> dBFS</small></div>
+      <div class="hint">150 Hz to 6 kHz band; the fan rumble below 150 Hz is ignored.</div>
+    </div>
+    <div class="card">
+      <div class="label">System volume</div>
+      <div class="big" style="font-size:28px" id="vol">–<small>%</small></div>
+      <div class="hint" id="volHint"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="label">Last 30 s</div>
+    <canvas id="chart" height="460"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--accent)"></i>mic (150 Hz–6 kHz)</span>
+      <span><i style="background:var(--muted)"></i>noise floor</span>
+      <span><i style="background:var(--shade);height:10px"></i>speakers playing</span>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="label">Speaker pickup by frequency</div>
+    <canvas id="bands" height="200"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--ref)"></i>now</span>
+      <span><i style="background:var(--good)"></i>best saved position</span>
+      <span>Lower is better. A rotation usually helps most in the upper bands.</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="controls" style="justify-content:space-between">
+      <div class="label">Saved positions</div>
+      <button id="clearSnaps" title="Moves the file aside as .bak">Clear</button>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Position</th><th>Separation</th><th>Pickup</th><th>Voice</th><th>Vol</th><th>Saved</th></tr></thead>
+        <tbody id="snapBody"><tr><td colspan="6" class="hint">Nothing saved yet.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<script>
+const PROGRAM_DB = -20;      // "loud game audio" level in the reference, dBFS (150 Hz–6 kHz)
+const REF_ON = -70;          // reference above this = speakers are playing
+const ECHO_WIN = 1.5;        // s, window for the pickup estimate
+const VOICE_WIN = 15;        // s
+const HIST = 300;            // 30 s of 100 ms frames
+
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const p = db => Math.pow(10, db / 10);
+const d = pw => 10 * Math.log10(Math.max(pw, 1e-14));
+const pct = (arr, q) => { if (!arr.length) return NaN; const s = [...arr].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+const fmt = (v, n = 1) => Number.isFinite(v) ? v.toFixed(n) : '–';
+
+let bands = [125, 250, 500, 1000, 2000, 4000, 8000];
+const hist = [];        // {t, mic, ref, on}
+const quiet = [];       // mic dB + band dBs when speakers silent (for floor)
+let echo = [];          // frames while speakers play
+let speech = [];        // {t, mic}
+let floor = NaN, floorB = [];
+let cpl = NaN, cplB = [], cplBuried = false, voice = NaN, vol = 0, volPct = 0, noiseOn = false;
+let snaps = [];
+
+function update(m) {
+  vol = m.vol; volPct = m.volPct; noiseOn = m.noise;
+  const on = m.ref > REF_ON && m.vol > -100;
+  hist.push({ t: m.t, mic: m.mic, on }); if (hist.length > HIST) hist.shift();
+
+  if (!on) {
+    quiet.push({ mic: m.mic, b: m.micB }); if (quiet.length > 200) quiet.shift();
+    if (quiet.length >= 10) {
+      floor = pct(quiet.map(q => q.mic), 0.1);
+      floorB = bands.map((_, i) => pct(quiet.map(q => q.b[i]), 0.1));
+    }
+  }
+  const F = Number.isFinite(floor) ? floor : -90;
+
+  if (on) {
+    echo.push(m); echo = echo.filter(e => m.t - e.t <= ECHO_WIN);
+    const n = echo.length;
+    const sm = echo.reduce((a, e) => a + p(e.mic), 0), sr = echo.reduce((a, e) => a + p(e.ref), 0);
+    const vm = echo.reduce((a, e) => a + e.vol, 0) / n;
+    cplBuried = sm < n * p(F) * 4;  // echo < floor + 6 dB
+    cpl = d(Math.max(sm - n * p(F), sm * 0.25)) - d(sr) - vm;
+    cplB = bands.map((_, i) => {
+      const fb = Number.isFinite(floorB[i]) ? floorB[i] : -120;
+      const a = echo.reduce((s, e) => s + p(e.micB[i]), 0), r = echo.reduce((s, e) => s + p(e.refB[i]), 0);
+      return d(Math.max(a - n * p(fb), a * 0.25)) - d(r) - vm;
+    });
+  } else {
+    echo = [];
+    if (m.mic > F + 10) speech.push({ t: m.t, mic: m.mic });
+  }
+  speech = speech.filter(s => m.t - s.t <= VOICE_WIN);
+  if (speech.length >= 10) voice = pct(speech.map(s => s.mic), 0.9);
+
+  render(m, F, on);
+}
+
+function sepNow(c = cpl, v = voice, vd = vol) { return v - (c + vd + PROGRAM_DB); }
+function best() { return snaps.length ? snaps.reduce((a, b) => (b.separation > a.separation ? b : a)) : null; }
+function cls(sep) { return sep >= 20 ? 'good' : sep >= 10 ? 'warn' : 'bad'; }
+function deltaTxt(el, v, ref, lowerBetter, unit = 'dB') {
+  if (!Number.isFinite(v) || ref == null || !Number.isFinite(ref)) { el.textContent = ''; return; }
+  const dlt = v - ref, better = lowerBetter ? dlt < -0.5 : dlt > 0.5, worse = lowerBetter ? dlt > 0.5 : dlt < -0.5;
+  el.className = 'delta ' + (better ? 'good' : worse ? 'bad' : '');
+  el.textContent = `${dlt >= 0 ? '+' : ''}${dlt.toFixed(1)} ${unit} vs best saved`;
+}
+
+function render(m, F, on) {
+  $('cpl').innerHTML = (Number.isFinite(cpl) ? (cplBuried ? '≤ ' : '') + fmt(cpl) : '–') + '<small> dB</small>';
+  $('cplHint').textContent = on
+    ? (cplBuried ? 'The speakers are barely above the fan noise. Turn the volume or test noise up.' : 'Measuring. Stay quiet.')
+    : (Number.isFinite(cpl) ? 'Held from the last time the speakers played.' : 'Lower is better. Needs sound on the speakers and you quiet.');
+  $('voice').innerHTML = fmt(voice) + '<small> dBFS</small>';
+  $('voiceHint').textContent = speech.length >= 10 ? `${speech.length} speech frames in the last 15 s` :
+    on ? 'Turn the speakers off and talk.' : 'Talk for about 5 seconds.';
+  const sep = sepNow();
+  $('sep').innerHTML = `<span class="${Number.isFinite(sep) ? cls(sep) : ''}">${fmt(sep)}</span><small> dB</small>`;
+  $('sepHint').textContent = `Voice vs. loud game audio at ${volPct}% volume. Higher is better.`;
+  const b = best();
+  deltaTxt($('cplDelta'), cpl, b?.pickup, true);
+  deltaTxt($('voiceDelta'), voice, b?.voice, false);
+  deltaTxt($('sepDelta'), sep, b ? sepNow(b.pickup, b.voice, vol) : null, false);
+
+  $('micNow').innerHTML = fmt(m.mic) + '<small> dBFS</small>';
+  const w = v => Math.max(0, Math.min(100, (v + 90) / 90 * 100));
+  $('micBar').style.width = w(m.mic) + '%';
+  $('micBar').style.background = m.peak > -1 ? css('--bad') : css('--accent');
+  $('floorMark').style.left = w(F) + '%';
+  $('micHint').textContent = m.peak > -1 ? 'CLIPPING. Turn the mic gain down.' : `peak ${fmt(m.peak)} dBFS`;
+  $('floor').innerHTML = fmt(floor) + '<small> dBFS</small>';
+  $('vol').innerHTML = volPct + '<small>%</small>';
+  $('volHint').textContent = `${fmt(vol)} dB. Separation scales directly with this.`;
+  $('noiseBtn').className = noiseOn ? 'on' : '';
+  $('noiseBtn').textContent = noiseOn ? '■ Stop noise' : '▶ Test noise';
+  drawChart(F); drawBands();
+}
+
+function setupCanvas(c) {
+  const r = window.devicePixelRatio || 1, w = c.clientWidth, h = c.getAttribute('height') | 0;
+  if (c.width !== w * r) { c.width = w * r; c.height = h * r; c.style.height = h + 'px'; }
+  const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  return [g, w, h];
+}
+
+function drawChart(F) {
+  const [g, w, h] = setupCanvas($('chart'));
+  const L = 34, lo = -90, hi = 0, y = v => h - 4 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (h - 8);
+  const x = i => L + (w - L) * i / (HIST - 1);
+  g.font = '11px system-ui'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+  for (let v = lo; v <= hi; v += 5) { if (v % 10) { g.globalAlpha = .45; } g.beginPath(); g.moveTo(L, y(v)); g.lineTo(w, y(v)); g.stroke(); if (!(v % 10)) g.fillText(v, 2, y(v) + 4); g.globalAlpha = 1; }
+  const off = HIST - hist.length;
+  g.fillStyle = css('--shade');
+  hist.forEach((f, i) => { if (f.on) g.fillRect(x(i + off) - 1, 0, (w - L) / HIST + 1.5, h); });
+  if (Number.isFinite(F)) { g.setLineDash([4, 4]); g.strokeStyle = css('--muted');
+    g.beginPath(); g.moveTo(L, y(F)); g.lineTo(w, y(F)); g.stroke(); g.setLineDash([]); }
+  g.strokeStyle = css('--accent'); g.lineWidth = 2; g.beginPath();
+  hist.forEach((f, i) => (i ? g.lineTo : g.moveTo).call(g, x(i + off), y(f.mic))); g.stroke();
+}
+
+function drawBands() {
+  const [g, w, h] = setupCanvas($('bands'));
+  const vals = [...cplB, ...(best()?.bands || [])].filter(Number.isFinite);
+  if (!vals.length) { g.fillStyle = css('--muted'); g.font = '13px system-ui'; g.fillText('Play the test noise or music to see the per-band pickup.', 10, 24); return; }
+  let lo = Math.floor(Math.min(...vals) / 5) * 5 - 5, hi = Math.ceil(Math.max(...vals) / 5) * 5 + 5;
+  const L = 34, B = 20, y = v => 6 + (hi - v) / (hi - lo) * (h - B - 6), cw = (w - L) / bands.length;
+  g.font = '11px system-ui'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid');
+  for (let v = lo; v <= hi; v += 5) { g.beginPath(); g.moveTo(L, y(v)); g.lineTo(w, y(v)); g.stroke(); g.fillText(v, 2, y(v) + 4); }
+  const bb = best()?.bands;
+  bands.forEach((f, i) => {
+    const cx = L + cw * i + cw / 2;
+    g.fillStyle = css('--muted'); g.textAlign = 'center';
+    g.fillText(f >= 1000 ? f / 1000 + 'k' : f, cx, h - 5);
+    if (Number.isFinite(cplB[i])) { g.fillStyle = css('--ref');
+      const top = y(cplB[i]); g.fillRect(cx - cw * 0.28, top, cw * 0.56, h - B - top); }
+    if (bb && Number.isFinite(bb[i])) { g.fillStyle = css('--good'); g.fillRect(cx - cw * 0.38, y(bb[i]) - 1.5, cw * 0.76, 3); }
+  });
+  g.textAlign = 'left';
+}
+
+function renderSnaps() {
+  const b = best();
+  $('snapBody').innerHTML = snaps.length ? [...snaps].sort((a, c) => c.separation - a.separation).map(s => `
+    <tr class="${s === b ? 'best' : ''}">
+      <td>${s.name.replace(/[<&]/g, c => ({ '<': '&lt;', '&': '&amp;' })[c])}</td>
+      <td class="${cls(s.separation)}">${fmt(s.separation)} dB</td>
+      <td>${fmt(s.pickup)} dB</td><td>${fmt(s.voice)} dBFS</td><td>${s.volPct}%</td>
+      <td>${(s.saved_at || '').slice(11, 16)}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="hint">Nothing saved yet.</td></tr>';
+}
+
+$('noiseBtn').onclick = () => fetch('/noise', { method: 'POST',
+  body: JSON.stringify({ on: !noiseOn, level_db: +$('noiseLvl').value }) });
+$('noiseLvl').onchange = () => noiseOn && fetch('/noise', { method: 'POST',
+  body: JSON.stringify({ on: true, level_db: +$('noiseLvl').value }) });
+$('resetVoice').onclick = () => { speech = []; voice = NaN; };
+$('saveBtn').onclick = async () => {
+  if (!Number.isFinite(cpl) || !Number.isFinite(voice)) { alert('Measure both first: speaker pickup (noise on, quiet) and voice (noise off, talk).'); return; }
+  const row = { name: $('snapName').value.trim() || `position ${snaps.length + 1}`, pickup: cpl, voice,
+    separation: sepNow(), vol, volPct, bands: cplB, buried: cplBuried, programDb: PROGRAM_DB };
+  const r = await fetch('/snapshots', { method: 'POST', body: JSON.stringify(row) });
+  snaps.push(await r.json()); $('snapName').value = ''; renderSnaps();
+};
+$('clearSnaps').onclick = async () => {
+  if (!confirm('Clear saved positions? (file is kept as .bak)')) return;
+  await fetch('/snapshots/clear', { method: 'POST' }); snaps = []; renderSnaps();
+};
+
+fetch('/snapshots').then(r => r.json()).then(s => { snaps = s; renderSnaps(); });
+function connect() {
+  const es = new EventSource('/events');
+  es.addEventListener('hello', e => { bands = JSON.parse(e.data).bands;
+    $('status').textContent = '● live'; $('status').className = 'good'; });
+  es.onmessage = e => update(JSON.parse(e.data));
+  es.onerror = () => { $('status').textContent = 'disconnected. Is server.py running?'; $('status').className = 'bad'; };
+}
+connect();
+</script>
+</body>
+</html>

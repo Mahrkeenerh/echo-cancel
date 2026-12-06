@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEC Live</title>
+<style>
+:root {
+  --bg: #f6f6f4; --panel: #ffffff; --ink: #1d1f22; --muted: #6b7078; --line: #e2e3e0;
+  --mic: #2f6fdb; --aec: #23955a; --ref: #c0811f; --bad: #c8402f; --warn: #c08a12;
+  --shade: rgba(192,129,31,.12); --grid: #ececea;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141517; --panel: #1d1f22; --ink: #e8e9ea; --muted: #959aa2; --line: #2e3136;
+    --mic: #6b9cf0; --aec: #4cc185; --ref: #e0a84a; --bad: #ef6f5d; --warn: #e2b23f;
+    --shade: rgba(224,168,74,.13); --grid: #26282c;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.sub { color: var(--muted); margin: 0 0 18px; font-size: 14px; }
+.row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.big { font-size: 36px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; margin: 4px 0 2px; }
+.big small { font-size: 15px; font-weight: 500; color: var(--muted); }
+.mid { font-size: 24px; }
+.hint { font-size: 13px; color: var(--muted); }
+.good { color: var(--aec); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button, input { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+button { cursor: pointer; }
+button.rec { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
+input { flex: 1 1 200px; min-width: 0; }
+canvas { width: 100%; display: block; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 5px; }
+ol { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 8px 0 0 8px; }
+.seg button:last-child { border-radius: 0 8px 8px 0; }
+.seg button.sel { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+button.primary { background: var(--mic); border-color: var(--mic); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AEC live: raw mic vs echo-cancelled</h1>
+  <p class="sub">WebRTC AEC3 (webrtc-audio-processing 1.3 via PipeWire echo-cancel; AGC, noise WebRTC AEC (PipeWire echo-cancel, AGC + noise suppression off)amp; transient suppression off). Levels in the 150 Hz–6 kHz band.
+    <span id="status" class="warn">connecting…</span></p>
+
+  <div class="row">
+    <div class="card">
+      <div class="label">Echo reduction</div>
+      <div class="big" id="erle">–<small> dB</small></div>
+      <div class="hint" id="erleHint">Play audio and stay quiet. Raw echo minus what's left after AEC, last 2 s.</div>
+    </div>
+    <div class="card">
+      <div class="label">Echo left after AEC</div>
+      <div class="big" id="resid">–<small> dB</small></div>
+      <div class="hint" id="residHint">Above the AEC's own noise floor. ≤ 3 dB ≈ gone.</div>
+    </div>
+    <div class="card">
+      <div class="label">Voice change</div>
+      <div class="big" id="vchg">–<small> dB</small></div>
+      <div class="hint">AEC vs. raw while you talk with speakers silent, last 15 s. ≈ 0 is good.</div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card"><div class="label">Raw mic now</div><div class="big mid" id="micNow">–</div><div class="hint" id="micHint"></div></div>
+    <div class="card"><div class="label">After AEC now</div><div class="big mid" id="aecNow">–</div><div class="hint" id="aecHint"></div></div>
+    <div class="card"><div class="label">Noise floors (raw / AEC)</div><div class="big mid" id="floors">–</div><div class="hint">10th pct while speakers are silent.</div></div>
+    <div class="card"><div class="label">Speaker volume</div><div class="big mid" id="vol">–</div><div class="hint" id="refHint"></div></div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <canvas id="chart" height="420"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--mic)"></i>raw mic</span>
+      <span><i style="background:var(--aec)"></i>after AEC</span>
+      <span><i style="background:var(--shade);height:10px"></i>speakers playing</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">Record a take (mic + AEC + reference → recordings/aec/)</div>
+    <div class="controls" style="margin-top:8px">
+      <input type="text" id="recLabel" placeholder="Label, e.g. music-only-45pct">
+      <button id="recBtn">● Record</button>
+      <span class="hint" id="recStatus"></span>
+    </div>
+    <ol class="hint">
+      <li><b>Echo only:</b> game/music at gaming volume, you silent, ~30 s.</li>
+      <li><b>Voice only:</b> speakers silent, talk normally, ~20 s.</li>
+      <li><b>Double-talk:</b> game/music at gaming volume and you talk over it, ~30 s.</li>
+    </ol>
+  </div>
+
+  <div class="card" style="margin-top:12px" id="player">
+    <div class="label">Recorded takes: play back and compare</div>
+    <div class="controls" style="margin-top:8px">
+      <select id="takeSel"></select>
+      <button id="reloadTakes" title="Refresh list">↻</button>
+      <button class="primary" id="playBtn" disabled>▶ Play</button>
+      <span class="seg" id="srcSeg"></span>
+      <label class="hint">Boost <input type="range" id="boost" min="0" max="36" step="1" value="20" style="width:110px;padding:0;vertical-align:middle"> <span id="boostVal">+20 dB</span></label>
+      <span class="hint" id="pTime">0.0 / 0.0 s</span>
+    </div>
+    <canvas id="takeChart" height="300" style="margin-top:10px;cursor:pointer"></canvas>
+    <div class="legend">
+      <span>Bold line = the track you hear; reference drawn 40 dB lower. Click the chart to seek. Switching keeps the position, so you can A/B live. Keys: space, 1–9.</span>
+    </div>
+    <div class="hint" id="takeInfo" style="margin-top:6px"></div>
+    <div class="hint" style="margin-top:4px">Use headphones if you can: playing through the speakers feeds the echo canceller (harmless, just noise in the live view).</div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const HIST = 300, REF_ON = -70;
+const hist = [], quiet = [], speech = [];
+let floorMic = null, floorAec = null;
+const p = d => 10 ** (d / 10), db = x => 10 * Math.log10(Math.max(x, 1e-14));
+const pct = (a, q) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+const fmt = (v, d = 1) => v == null || !isFinite(v) ? '–' : v.toFixed(d);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+function onMsg(m) {
+  const on = m.ref > REF_ON && m.vol > -100;
+  hist.push({ t: m.t, mic: m.mic, aec: m.aec, on }); if (hist.length > HIST) hist.shift();
+
+  if (!on) {
+    quiet.push(m); if (quiet.length > 300) quiet.shift();
+    if (quiet.length >= 20) { floorMic = pct(quiet.map(q => q.mic), 0.1); floorAec = pct(quiet.map(q => q.aec), 0.1); }
+    if (floorMic != null && m.mic > floorMic + 10) speech.push({ t: m.t, d: m.aec - m.mic });
+  }
+  while (speech.length && speech[0].t < m.t - 15) speech.shift();
+
+  // echo reduction over the last 2 s of "speakers on"
+  const recent = hist.filter(h => h.on && h.t > m.t - 2);
+  if (recent.length >= 10 && floorMic != null) {
+    const em = recent.reduce((s, h) => s + Math.max(p(h.mic) - p(floorMic), 0), 0) / recent.length;
+    const ea = recent.reduce((s, h) => s + Math.max(p(h.aec) - p(floorAec), 0), 0) / recent.length;
+    const rawEchoDb = db(em) - floorMic;          // echo above floor in raw mic
+    const residDb = db(p(floorAec) + ea) - floorAec; // AEC output above its floor
+    const capped = residDb < 3;
+    const erle = capped ? rawEchoDb : db(em) - db(ea);
+    $('erle').innerHTML = (capped ? '≥ ' : '') + fmt(erle) + '<small> dB</small>';
+    $('erle').className = 'big ' + (erle > 20 ? 'good' : erle > 10 ? 'warn' : 'bad');
+    $('erleHint').textContent = rawEchoDb < 6 ? `Raw echo is only ${fmt(rawEchoDb)} dB above the floor. Turn the volume up for a real number.`
+      : `Raw echo is ${fmt(rawEchoDb)} dB above the floor.` + (capped ? ' AEC output is at its floor, so this is a lower bound.' : '');
+    $('resid').innerHTML = fmt(residDb) + '<small> dB</small>';
+    $('resid').className = 'big ' + (residDb < 3 ? 'good' : residDb < 10 ? 'warn' : 'bad');
+  }
+  if (speech.length >= 10) {
+    const v = pct(speech.map(s => s.d), 0.5);
+    $('vchg').innerHTML = (v > 0 ? '+' : '') + fmt(v) + '<small> dB</small>';
+    $('vchg').className = 'big ' + (Math.abs(v) < 2 ? 'good' : Math.abs(v) < 5 ? 'warn' : 'bad');
+  }
+
+  $('micNow').innerHTML = fmt(m.mic) + '<small> dBFS</small>';
+  $('aecNow').innerHTML = fmt(m.aec) + '<small> dBFS</small>';
+  $('micHint').textContent = m.mic < -80 ? 'Digital silence. Is the mic muted (tap on top)?' : `peak ${fmt(m.peak)} dBFS` + (m.peak > -1 ? '. CLIPPING' : '');
+  $('aecHint').textContent = `${fmt(m.aec - m.mic)} dB vs raw`;
+  $('floors').innerHTML = floorMic == null ? '<small>stay quiet with speakers silent…</small>' : `${fmt(floorMic, 0)} / ${fmt(floorAec, 0)}<small> dBFS</small>`;
+  $('vol').innerHTML = m.volPct + '<small> % (' + fmt(m.vol) + ' dB)</small>';
+  $('refHint').textContent = on ? `playing, reference ${fmt(m.ref)} dBFS` : 'silent';
+
+  const rb = $('recBtn');
+  rb.className = m.rec ? 'rec' : ''; rb.textContent = m.rec ? '■ Stop' : '● Record';
+  if (m.rec) $('recStatus').textContent = `recording ${m.label} … ${fmt(m.secs, 0)} s`;
+  draw();
+}
+
+function draw() {
+  const c = $('chart'), g = c.getContext('2d'), dpr = devicePixelRatio || 1;
+  const W = c.clientWidth, H = 420; c.width = W * dpr; c.height = H * dpr; g.scale(dpr, dpr);
+  const lo = -100, hi = -10, padL = 40, x = i => padL + (W - padL - 6) * i / (HIST - 1), y = v => 6 + (H - 24) * (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo);
+  g.font = '11px system-ui'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+  for (let v = lo; v <= hi; v += 10) { g.beginPath(); g.moveTo(padL, y(v)); g.lineTo(W, y(v)); g.stroke(); g.fillText(v, 4, y(v) + 4); }
+  const off = HIST - hist.length;
+  g.fillStyle = css('--shade');
+  hist.forEach((h, i) => { if (h.on) g.fillRect(x(i + off) - 1, 6, (W - padL) / HIST + 1, H - 24); });
+  for (const [k, col] of [['mic', '--mic'], ['aec', '--aec']]) {
+    g.strokeStyle = css(col); g.lineWidth = 2; g.beginPath();
+    hist.forEach((h, i) => (i ? g.lineTo : g.moveTo).call(g, x(i + off), y(h[k]))); g.stroke();
+  }
+  g.fillStyle = css('--muted'); g.fillText('30 s', W - 30, H - 4);
+}
+
+$('recBtn').onclick = async () => {
+  const on = $('recBtn').textContent.includes('Record');
+  const r = await fetch('/record', { method: 'POST', body: JSON.stringify({ on, label: $('recLabel').value }) }).then(r => r.json());
+  if (!on) { $('recStatus').textContent = `saved ${r.saved}-{mic,aec,ref}.wav`; setTimeout(loadTakes, 300); }
+};
+
+// ---------- player ----------
+const P = { ctx: null, take: null, bufs: {}, gains: {}, nodes: [], src: 'mic', playing: false, t0: 0, off: 0, master: null };
+const FIXED = { mic: '--mic', aec: '--aec', ref: '--ref' };
+const EXTRA = ['#8e5bd0', '#d0517a', '#2aa3a3', '#7a8c2a', '#c2662d', '#5b6bd0', '#a05a2c', '#3c8d5a'];
+const color = k => FIXED[k] ? css(FIXED[k]) : EXTRA[P.take.tracks.filter(t => !FIXED[t]).indexOf(k) % EXTRA.length];
+const LABEL = { mic: 'Raw mic', aec: 'Live AEC', ref: 'Reference', truth: 'Clean voice (truth)' };
+
+async function loadTakes() {
+  const takes = await fetch('/takes').then(r => r.json());
+  const sel = $('takeSel'), cur = sel.value;
+  sel.innerHTML = takes.length ? takes.map(t => `<option>${t}</option>`).join('') : '<option value="">no takes yet</option>';
+  if (takes.includes(cur)) sel.value = cur;
+  if (sel.value && sel.value !== P.take?.name) await openTake(sel.value);
+}
+
+async function openTake(name) {
+  stopPlay(); P.off = 0; P.gains = {}; $('playBtn').disabled = true;
+  $('takeInfo').textContent = 'loading…';
+  P.ctx = P.ctx || new AudioContext({ sampleRate: 48000 });
+  const meta = await fetch('/take/' + name).then(r => r.json());
+  // graphs first: duration from the envelopes, audio loads in the background
+  P.take = meta; P.bufs = {};
+  P.shift = k => (k === 'ref' ? 0 : Math.max(0, meta.lag[k])) / meta.sr;
+  P.dur = Math.min(...meta.tracks.map(k => meta.env[k].length * meta.hop / meta.sr - P.shift(k)));
+  if (!meta.tracks.includes(P.src)) P.src = 'mic';
+  $('srcSeg').innerHTML = meta.tracks.map((k, i) => `<button data-src="${k}" title="key ${i + 1}" style="border-bottom:3px solid ${color(k)}">${LABEL[k] || k}</button>`).join('');
+  document.querySelectorAll('#srcSeg button').forEach(b => b.onclick = () => setSrc(b.dataset.src));
+  setSrc(P.src);
+  let done = 0;
+  $('takeInfo').textContent = `loading audio 0/${meta.tracks.length}…`;
+  const failed = [];
+  await Promise.all(meta.tracks.map(k => fetch(`/wav/${name}/${k}`).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then(b => P.ctx.decodeAudioData(b))
+    .then(buf => { P.bufs[k] = buf; })
+    .catch(() => failed.push(k))
+    .finally(() => { done++; $('takeInfo').textContent = `loading audio ${done}/${meta.tracks.length}…`; })));
+  if (P.take !== meta) return;  // another take was selected meanwhile
+  if (failed.length) {  // drop broken tracks instead of hanging
+    meta.tracks = meta.tracks.filter(k => !failed.includes(k));
+    $('srcSeg').innerHTML = meta.tracks.map((k, i) => `<button data-src="${k}" title="key ${i + 1}" style="border-bottom:3px solid ${color(k)}">${LABEL[k] || k}</button>`).join('');
+    document.querySelectorAll('#srcSeg button').forEach(b => b.onclick = () => setSrc(b.dataset.src));
+    if (!meta.tracks.includes(P.src)) P.src = 'mic';
+    setSrc(P.src);
+  }
+  P.dur = Math.min(...meta.tracks.map(k => P.bufs[k].duration - P.shift(k)));
+  $('takeInfo').textContent = (failed.length ? `(skipped unloadable: ${failed.join(', ')}) · ` : '') + `${name} · ${P.dur.toFixed(1)} s · mic hears the reference ${(meta.lag.ref / meta.sr * 1000).toFixed(0)} ms after it is sent · processed tracks are time-aligned to the raw mic`;
+  $('playBtn').disabled = false;
+  drawTake();
+}
+
+function startPlay() {
+  const c = P.ctx; c.resume();
+  P.master = c.createGain(); P.master.gain.value = 10 ** ($('boost').value / 20);
+  const lim = c.createDynamicsCompressor(); lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
+  P.master.connect(lim).connect(c.destination);
+  const when = c.currentTime + 0.05;
+  P.nodes = [];
+  for (const k of P.take.tracks) {
+    const s = c.createBufferSource(); s.buffer = P.bufs[k];
+    const g = c.createGain(); g.gain.value = k === P.src ? 1 : 0;
+    s.connect(g).connect(P.master);
+    s.start(when, P.off + P.shift(k));
+    P.gains[k] = g; P.nodes.push(s);
+  }
+  P.nodes[0].onended = () => { if (P.playing && pos() >= P.dur - 0.1) { stopPlay(); P.off = 0; drawTake(); } };
+  P.t0 = when - P.off; P.playing = true; $('playBtn').textContent = '❚❚ Pause';
+  requestAnimationFrame(tick);
+}
+function stopPlay() {
+  if (!P.playing) return;
+  P.off = pos(); P.playing = false;
+  P.nodes.forEach(n => { n.onended = null; try { n.stop(); } catch (e) {} });
+  P.master?.disconnect(); $('playBtn').textContent = '▶ Play';
+}
+const pos = () => P.playing ? Math.max(0, Math.min(P.dur, P.ctx.currentTime - P.t0)) : P.off;
+function tick() { drawTake(); if (P.playing) requestAnimationFrame(tick); }
+function setSrc(k) {
+  P.src = k;
+  document.querySelectorAll('#srcSeg button').forEach(b => b.classList.toggle('sel', b.dataset.src === k));
+  for (const [kk, g] of Object.entries(P.gains)) g.gain.setTargetAtTime(kk === k ? 1 : 0, P.ctx.currentTime, 0.01);
+  drawTake();
+}
+function seek(t) { const was = P.playing; stopPlay(); P.off = Math.max(0, Math.min(P.dur - 0.05, t)); if (was) startPlay(); else drawTake(); }
+
+function drawTake() {
+  const c = $('takeChart'), g = c.getContext('2d'), dpr = devicePixelRatio || 1;
+  const W = c.clientWidth, H = 300; c.width = W * dpr; c.height = H * dpr; g.scale(dpr, dpr);
+  if (!P.take) return;
+  const { env, hop, sr, lag } = P.take, dt = hop / sr;
+  const lo = -100, hi = -10, padL = 40, x = t => padL + (W - padL - 6) * t / P.dur, y = v => 6 + (H - 24) * (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo);
+  g.font = '11px system-ui'; g.lineWidth = 1;
+  for (let v = lo; v <= hi; v += 10) { g.strokeStyle = css('--grid'); g.beginPath(); g.moveTo(padL, y(v)); g.lineTo(W, y(v)); g.stroke(); g.fillStyle = css('--muted'); g.fillText(v, 4, y(v) + 4); }
+  const step = P.dur > 120 ? 10 : 5;
+  for (let t = 0; t <= P.dur; t += step) { g.fillStyle = css('--muted'); g.fillText(t + 's', x(t) - 6, H - 4); }
+  const order = [...P.take.tracks.filter(k => k !== P.src), P.src];
+  for (const k of order) {
+    const e = env[k], sh = P.shift(k), dy = k === 'ref' ? -40 : 0;
+    g.strokeStyle = color(k); g.globalAlpha = k === P.src ? 1 : 0.35; g.lineWidth = k === P.src ? 2.2 : 1.1; g.beginPath();
+    e.forEach((v, i) => { const t = i * dt - sh; if (t < 0 || t > P.dur) return; (i ? g.lineTo : g.moveTo).call(g, x(t), y(v + dy)); });
+    g.stroke();
+  }
+  g.globalAlpha = 1; g.strokeStyle = css('--ink'); g.lineWidth = 1.5;
+  const px = x(pos()); g.beginPath(); g.moveTo(px, 4); g.lineTo(px, H - 18); g.stroke();
+  $('pTime').textContent = `${pos().toFixed(1)} / ${P.dur.toFixed(1)} s`;
+}
+
+$('takeSel').onchange = e => e.target.value && openTake(e.target.value);
+$('reloadTakes').onclick = loadTakes;
+$('playBtn').onclick = () => P.playing ? stopPlay() : startPlay();
+$('boost').oninput = e => { $('boostVal').textContent = `+${e.target.value} dB`; if (P.master) P.master.gain.setTargetAtTime(10 ** (e.target.value / 20), P.ctx.currentTime, 0.02); };
+$('takeChart').onclick = e => { if (!P.take) return; const r = e.target.getBoundingClientRect(), W = r.width; seek((e.clientX - r.left - 40) / (W - 46) * P.dur); };
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+  if (e.code === 'Space' && P.take) { e.preventDefault(); P.playing ? stopPlay() : startPlay(); }
+  if (P.take && /^[1-9]$/.test(e.key) && P.take.tracks[+e.key - 1]) setSrc(P.take.tracks[+e.key - 1]);
+});
+loadTakes();
+
+const es = new EventSource('/events');
+es.onopen = () => { $('status').textContent = 'live'; $('status').className = 'good'; };
+es.onerror = () => { $('status').textContent = 'disconnected (is live.py running?)'; $('status').className = 'bad'; };
+es.onmessage = e => onMsg(JSON.parse(e.data));
+</script>
+</body>
+</html>
