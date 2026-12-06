@@ -377,10 +377,16 @@ class App:
         self.i_cons.set_label("Used by: " + (", ".join(self.cons) if self.cons else "—"))
         if not run:
             self.i_stats.set_label("")
-        icon = {"voice": "audio-input-microphone-symbolic", "share": "media-record-symbolic",
-                "raw": "dialog-warning-symbolic"}[self.mode]
-        if not run:
+        # icon: mute state first (what the user checks at a glance), then idle vs. active, then mode
+        if muted is None:
+            icon = "microphone-disabled-symbolic"
+        elif muted:
             icon = "microphone-sensitivity-muted-symbolic"
+        elif not run:
+            icon = "microphone-sensitivity-low-symbolic"
+        else:
+            icon = {"voice": "microphone-sensitivity-high-symbolic", "share": "media-record-symbolic",
+                    "raw": "dialog-warning-symbolic"}[self.mode]
         self.ind.set_icon_full(icon, st)
         self.ind.set_label({"voice": "", "share": " SHARE", "raw": " RAW"}[self.mode], "")
         if self.mode == "share":
