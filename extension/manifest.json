@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "EchoCancel Raw Mic",
+  "version": "1.0",
+  "description": "Turns off the browser's own echo cancellation, noise suppression and auto gain when the microphone is EchoCancel Mic (it already does that job better). Other microphones keep the site's settings.",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["inject.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true,
+      "world": "MAIN"
+    }
+  ]
+}

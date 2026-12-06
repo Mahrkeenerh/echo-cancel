@@ -28,6 +28,9 @@ Ryzen 7 5800X it uses ~6.5 % of one core for the model alone, or ~13–15 % with
   - `install.sh`: builds and installs the systemd user service.
 - `nn/`: model, GPU simulator, training, evaluation, streaming export (`stream.py`).
 - `aec/`: the earlier WebRTC AEC3 setup, the live meter and A/B take player (`live.py`), and offline tools.
+- `extension/`: Brave/Chrome extension that turns off the browser's own echo cancellation, noise suppression
+  and AGC when a site opens EchoCancel Mic. Without it, browser calls (Discord web, Teams, Meet) sound muffled.
+  Install via Load unpacked.
 - `docs/`: session logs, measurements, design decisions and consultation briefs.
 
 ## Install

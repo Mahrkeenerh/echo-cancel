@@ -34,7 +34,7 @@ reference) → virtual mic any app can select, with a tray switch Voice / Share 
   (~30 ms before zeros) still leaks attenuated (−27…−56 dB).
 - Git repo initialised (main, initial commit); user is creating the remote to push to.
 - Browser apps (Discord web, Teams, Meet): Chromium applies its own AEC3 + NS + AGC (sites request them; no
-  global switch) -> muffles our output. Fix: extension `~/Data/Programs/Extensions/EchoCancelRawMic` forces them
+  global switch) -> muffles our output. Fix: extension `extension/ (in this repo)` forces them
   off only when the opened mic is "EchoCancel Mic". Output gain default +12 dB (tray menu; speech ≈ −17.5 dBFS).
   Share caveat: Discord in a browser plays as "Brave" -> the "discord" blocklist won't catch it.
 - Open: Share mode not yet tested live; first engine start logged 2 speaker xruns (later starts: none).
